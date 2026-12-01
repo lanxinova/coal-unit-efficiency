@@ -11,7 +11,9 @@ def _create_snap(client, headers, unit_id: int, ts: datetime, **overrides) -> di
     body["ts"] = ts.isoformat()
     resp = client.post("/api/snapshots", headers=headers, json=body)
     assert resp.status_code == 201, resp.text
-    return resp.json()
+    latest = client.get(f"/api/snapshots/latest/{unit_id}", headers=headers)
+    assert latest.status_code == 200, latest.text
+    return latest.json()
 
 
 def _create_adopted_suggestion(client, headers, unit_id: int) -> dict:
@@ -30,14 +32,14 @@ def test_outcome_verification_confounding_control_and_policy_feedback(
     t0 = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
 
     # 案例 1：未采纳建议不可验证；采纳后在负荷与煤质稳定窗口下确认有效降耗
-    s_base1 = _create_snap(client, eng_headers, unit.id, t0, load_mw=500.0, coal_lhv=20900.0, flue_o2=5.2, flue_gas_temp=138.0, fly_ash_carbon=3.5)
+    s_base1 = _create_snap(client, eng_headers, unit.id, t0, load_mw=500.0, coal_flow_tph=218.0, coal_lhv=20900.0, flue_o2=5.2, flue_gas_temp=138.0, fly_ash_carbon=3.5)
     gen1 = client.post("/api/optimization/generate", headers=eng_headers, json={"unit_id": unit.id, "use_history": False}).json()
-    s_post1 = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=1), load_mw=505.0, coal_lhv=21000.0, flue_o2=3.5, flue_gas_temp=122.0, fly_ash_carbon=2.2)
+    s_post1 = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=1), load_mw=505.0, coal_flow_tph=216.0, coal_lhv=21000.0, flue_o2=3.5, flue_gas_temp=122.0, fly_ash_carbon=2.2)
 
     req1 = {
         "request_id": str(uuid4()),
-        "baseline_snapshot_id": s_base1["snapshot_id"],
-        "post_snapshot_id": s_post1["snapshot_id"],
+        "baseline_snapshot_id": s_base1["id"],
+        "post_snapshot_id": s_post1["id"],
         "executed_action": "模拟关小二次风总挡板并优化分离器转速，氧量由 5.2% 调至 3.5%",
         "executed_at": (t0 + timedelta(minutes=30)).isoformat(),
         "review_notes": "模拟前后负荷波动 1%，煤质热值基本稳定",
@@ -49,7 +51,7 @@ def test_outcome_verification_confounding_control_and_policy_feedback(
 
     assert client.patch(f"/api/optimization/{gen1['id']}", headers=eng_headers, json={"status": "ADOPTED"}).status_code == 200
     # 时间倒置快照拒绝
-    reversed_req = {**req1, "baseline_snapshot_id": s_post1["snapshot_id"], "post_snapshot_id": s_base1["snapshot_id"]}
+    reversed_req = {**req1, "baseline_snapshot_id": s_post1["id"], "post_snapshot_id": s_base1["id"]}
     assert client.post(f"/api/optimization/{gen1['id']}/verify-outcome", headers=eng_headers, json=reversed_req).status_code == 422
 
     v1 = client.post(f"/api/optimization/{gen1['id']}/verify-outcome", headers=eng_headers, json=req1)
@@ -71,16 +73,16 @@ def test_outcome_verification_confounding_control_and_policy_feedback(
     ).status_code == 409
 
     # 案例 2：负荷剧烈波动（-16%）且煤质热值漂移（+8%）-> 标记为 CONFOUNDED_INCONCLUSIVE，归因收益置 0
-    s_base2 = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=2), load_mw=500.0, coal_lhv=20900.0, flue_o2=5.0, flue_gas_temp=136.0)
+    s_base2 = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=2), load_mw=500.0, coal_flow_tph=218.0, coal_lhv=20900.0, flue_o2=5.0, flue_gas_temp=136.0)
     sugg2 = _create_adopted_suggestion(client, eng_headers, unit.id)
-    s_post2 = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=3), load_mw=420.0, coal_lhv=22600.0, flue_o2=3.6, flue_gas_temp=120.0)
+    s_post2 = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=3), load_mw=420.0, coal_flow_tph=175.0, coal_lhv=22600.0, flue_o2=3.6, flue_gas_temp=120.0)
     v2 = client.post(
         f"/api/optimization/{sugg2['id']}/verify-outcome",
         headers=eng_headers,
         json={
             "request_id": str(uuid4()),
-            "baseline_snapshot_id": s_base2["snapshot_id"],
-            "post_snapshot_id": s_post2["snapshot_id"],
+            "baseline_snapshot_id": s_base2["id"],
+            "post_snapshot_id": s_post2["id"],
             "executed_action": "模拟调整二次风期间遭遇电网深调降负荷并换煤",
             "executed_at": (t0 + timedelta(hours=2, minutes=30)).isoformat(),
         },
@@ -91,18 +93,18 @@ def test_outcome_verification_confounding_control_and_policy_feedback(
     assert out2["verdict"] == "CONFOUNDED_INCONCLUSIVE"
     assert out2["measured"]["attributed_saving_yuan_day"] == 0.0
 
-    # 案例 3 与 4：负荷/煤质稳定但执行后排烟与飞灰含碳恶化（负收益失败案例进入复盘）
+    # 案例 3 与 4：负荷/煤质稳定但执行后排烟与飞灰含碳恶化、正平衡给煤量反升（负收益失败案例进入复盘）
     for idx in (4, 6):
-        sb = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=idx), load_mw=500.0, coal_lhv=20900.0, flue_o2=5.2, flue_gas_temp=130.0, fly_ash_carbon=2.4)
+        sb = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=idx), load_mw=500.0, coal_flow_tph=216.0, coal_lhv=20900.0, flue_o2=5.2, flue_gas_temp=130.0, fly_ash_carbon=2.4)
         sg = _create_adopted_suggestion(client, eng_headers, unit.id)
-        sp = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=idx + 1), load_mw=502.0, coal_lhv=20950.0, flue_o2=3.2, flue_gas_temp=152.0, fly_ash_carbon=5.0)
+        sp = _create_snap(client, eng_headers, unit.id, t0 + timedelta(hours=idx + 1), load_mw=502.0, coal_flow_tph=222.0, coal_lhv=20950.0, flue_o2=3.2, flue_gas_temp=152.0, fly_ash_carbon=5.0)
         res = client.post(
             f"/api/optimization/{sg['id']}/verify-outcome",
             headers=eng_headers,
             json={
                 "request_id": str(uuid4()),
-                "baseline_snapshot_id": sb["snapshot_id"],
-                "post_snapshot_id": sp["snapshot_id"],
+                "baseline_snapshot_id": sb["id"],
+                "post_snapshot_id": sp["id"],
                 "executed_action": "模拟过量关小二次风导致飞灰含碳与排烟温度双升",
                 "executed_at": (t0 + timedelta(hours=idx, minutes=20)).isoformat(),
                 "review_notes": "模拟负向效果，纳入策略复盘",
