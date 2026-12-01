@@ -22,6 +22,8 @@
 - [backend/app/services/coal_quality_adapter.py](backend/app/services/coal_quality_adapter.py)
 - [backend/app/services/coal_time_evidence.py](backend/app/services/coal_time_evidence.py)
 - [backend/app/services/yard_consumption_lineage.py](backend/app/services/yard_consumption_lineage.py)
+- [frontend/src/pages/DispatchCompare.tsx](frontend/src/pages/DispatchCompare.tsx)
+- [frontend/src/pages/Optimization.tsx](frontend/src/pages/Optimization.tsx)
 
 ## 改动时优先核查
 

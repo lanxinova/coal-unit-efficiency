@@ -22,6 +22,7 @@ const items = [
   { key: "/efficiency", icon: <LineChartOutlined />, label: "能效指标" },
   { key: "/deviation", icon: <DotChartOutlined />, label: "耗差分析" },
   { key: "/optimization", icon: <BulbOutlined />, label: "AI燃烧优化" },
+  { key: "/dispatch", icon: <ThunderboltOutlined />, label: "经营协同决策" },
   { key: "/reports", icon: <FileTextOutlined />, label: "能效报告" },
   { key: "/alerts", icon: <AlertOutlined />, label: "能效预警" },
 ];
