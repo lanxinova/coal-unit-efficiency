@@ -14,8 +14,10 @@
 
 - [backend/app/routers/efficiency.py](backend/app/routers/efficiency.py)
 - [backend/app/routers/optimization.py](backend/app/routers/optimization.py)
+- [backend/app/routers/dispatch.py](backend/app/routers/dispatch.py)
 - [backend/app/routers/integration.py](backend/app/routers/integration.py)
 - [backend/app/services/efficiency_engine.py](backend/app/services/efficiency_engine.py)
+- [backend/app/services/economic_dispatch.py](backend/app/services/economic_dispatch.py)
 - [backend/app/services/coal_quality_adapter.py](backend/app/services/coal_quality_adapter.py)
 - [backend/app/services/coal_time_evidence.py](backend/app/services/coal_time_evidence.py)
 - [backend/app/services/yard_consumption_lineage.py](backend/app/services/yard_consumption_lineage.py)
@@ -31,7 +33,7 @@
 
 ```bash
 cd backend
-python -m pytest -q tests/test_boiler_efficiency.py tests/test_coal_time_evidence.py tests/test_yard_consumption_lineage.py tests/test_optimizer_quality.py
+python -m pytest -q tests/test_boiler_efficiency.py tests/test_coal_time_evidence.py tests/test_yard_consumption_lineage.py tests/test_economic_dispatch.py tests/test_optimizer_quality.py
 ```
 
 界面改动在 `frontend/` 运行 `npm ci && npm run build`。交接时保存实际 SHA、复跑结果与未覆盖边界。演示和验证使用虚构数据。
