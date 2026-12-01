@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..algorithms.combustion_optimizer import CombustionOptimizer
@@ -14,12 +15,20 @@ from ..database import get_db
 from ..deps import get_current_user, require_roles
 from ..models.analysis import OptimizationSuggestion
 from ..models.operation import EfficiencyRecord, OperatingSnapshot
+from ..models.optimization_outcome import OptimizationOutcome
 from ..models.unit import CoalUnit
 from ..models.user import Role, User
 from ..schemas import OptimizationOut, OptimizationStatusUpdate, OptimizeRequest
 from ..services import efficiency_engine
 from ..services.codes import next_code
 from ..services.optimization_evidence import attach_input_evidence
+from ..services.outcome_feedback import (
+    OutcomeVerifyRequest,
+    evaluate_execution_outcome,
+    now_utc_iso,
+    serialize_outcome,
+    summarize_policy_feedback,
+)
 
 router = APIRouter(prefix="/optimization", tags=["AI燃烧优化"])
 _eng = require_roles(Role.ENERGY_ENG)
@@ -139,3 +148,135 @@ def update_status(
     db.commit()
     db.refresh(row)
     return row
+
+
+def _resolve_efficiency(db: Session, unit: CoalUnit, snap: OperatingSnapshot) -> EfficiencyRecord:
+    rec = (
+        db.query(EfficiencyRecord)
+        .filter(EfficiencyRecord.snapshot_id == snap.id)
+        .order_by(EfficiencyRecord.id.desc())
+        .first()
+    )
+    if rec is not None:
+        return rec
+    return efficiency_engine.compute_record(unit, snap)
+
+
+@router.get("/feedback-summary")
+def get_feedback_summary(
+    unit_id: int | None = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict:
+    """按预测与实测分离口径汇总已验证执行效果，输出策略偏差反馈与失败复盘清单。"""
+    q = db.query(OptimizationOutcome)
+    if unit_id is not None:
+        q = q.filter(OptimizationOutcome.unit_id == unit_id)
+    rows = q.order_by(OptimizationOutcome.id.desc()).all()
+    sugg_ids = [r.suggestion_id for r in rows]
+    codes = {}
+    if sugg_ids:
+        codes = {
+            s.id: s.code
+            for s in db.query(OptimizationSuggestion.id, OptimizationSuggestion.code)
+            .filter(OptimizationSuggestion.id.in_(sugg_ids))
+            .all()
+        }
+    return summarize_policy_feedback(rows, codes)
+
+
+@router.get("/{sugg_id}/outcome")
+def read_suggestion_outcome(
+    sugg_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict:
+    sugg = db.get(OptimizationSuggestion, sugg_id)
+    if sugg is None:
+        raise HTTPException(status_code=404, detail="建议不存在")
+    row = db.query(OptimizationOutcome).filter_by(suggestion_id=sugg_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="该建议尚未登记执行效果验证")
+    return serialize_outcome(row, sugg.code)
+
+
+@router.post("/{sugg_id}/verify-outcome", status_code=status.HTTP_201_CREATED)
+def verify_suggestion_outcome(
+    sugg_id: int,
+    payload: OutcomeVerifyRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(Role.OPERATOR, Role.ENERGY_ENG)),
+) -> dict:
+    """登记已采纳燃烧建议的实际执行动作与前后工况快照，控制负荷/煤质干扰并分别输出预测与实测收益。"""
+    sugg = db.get(OptimizationSuggestion, sugg_id)
+    if sugg is None:
+        raise HTTPException(status_code=404, detail="建议不存在")
+
+    req_id_str = str(payload.request_id)
+    existing_req = db.query(OptimizationOutcome).filter_by(request_id=req_id_str).first()
+    if existing_req is not None:
+        if (
+            existing_req.suggestion_id != sugg_id
+            or existing_req.baseline_snapshot_id != payload.baseline_snapshot_id
+            or existing_req.post_snapshot_id != payload.post_snapshot_id
+            or existing_req.executed_action != payload.executed_action
+            or existing_req.created_by != user.username
+        ):
+            raise HTTPException(status_code=409, detail="请求编号已用于不同的执行效果验证")
+        response.status_code = 200
+        return serialize_outcome(existing_req, sugg.code)
+
+    if sugg.status != "ADOPTED":
+        raise HTTPException(status_code=409, detail="仅已采纳（ADOPTED）的优化建议可登记执行效果验证")
+
+    if db.query(OptimizationOutcome).filter_by(suggestion_id=sugg_id).first() is not None:
+        raise HTTPException(status_code=409, detail="该优化建议已完成执行效果验证，禁止重复归因")
+
+    unit = db.get(CoalUnit, sugg.unit_id)
+    base_snap = db.get(OperatingSnapshot, payload.baseline_snapshot_id)
+    post_snap = db.get(OperatingSnapshot, payload.post_snapshot_id)
+    if unit is None or base_snap is None or post_snap is None:
+        raise HTTPException(status_code=404, detail="机组或前后对照工况快照不存在")
+    if base_snap.unit_id != sugg.unit_id or post_snap.unit_id != sugg.unit_id:
+        raise HTTPException(status_code=409, detail="对照工况快照必须属于该优化建议对应机组")
+    if post_snap.ts <= base_snap.ts:
+        raise HTTPException(status_code=422, detail="执行后工况快照时间必须晚于执行前基准快照")
+
+    base_eff = _resolve_efficiency(db, unit, base_snap)
+    post_eff = _resolve_efficiency(db, unit, post_snap)
+    computed = evaluate_execution_outcome(
+        suggestion=sugg,
+        base_snap=base_snap,
+        base_eff=base_eff,
+        post_snap=post_snap,
+        post_eff=post_eff,
+        req=payload,
+        standard_coal_price=settings.standard_coal_price,
+    )
+
+    row = OptimizationOutcome(
+        request_id=req_id_str,
+        suggestion_id=sugg.id,
+        unit_id=sugg.unit_id,
+        baseline_snapshot_id=base_snap.id,
+        post_snapshot_id=post_snap.id,
+        executed_action=payload.executed_action,
+        executed_at=payload.executed_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        review_notes=payload.review_notes,
+        created_by=user.username,
+        created_at=now_utc_iso(),
+        **computed,
+    )
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        existing_req = db.query(OptimizationOutcome).filter_by(request_id=req_id_str).first()
+        if existing_req is not None and existing_req.suggestion_id == sugg_id:
+            response.status_code = 200
+            return serialize_outcome(existing_req, sugg.code)
+        raise HTTPException(status_code=409, detail="执行效果验证写入冲突") from exc
+    db.refresh(row)
+    return serialize_outcome(row, sugg.code)
