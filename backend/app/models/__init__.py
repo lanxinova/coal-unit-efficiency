@@ -21,3 +21,4 @@ __all__ = [
     "User",
 ]
 from .coal_measurement import CoalMeasurementEvidence
+from .yard_consumption import YardConsumptionEvidence

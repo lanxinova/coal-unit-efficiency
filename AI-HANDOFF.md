@@ -8,15 +8,17 @@
 
 ## 业务链路
 
-读取机组和工况快照 → 计算效率或耗差 → 关联煤质与时间证据 → 查看试算及报表。
+读取机组和工况快照 → 计算效率或耗差 → 关联煤质、时间证据与经摘要核验的煤场出场 FIFO 上仓依据（多批次加权折算，保留非炉前直测边界） → 查看试算、稳燃氧量窗口及报表。
 
 ## 源码入口
 
 - [backend/app/routers/efficiency.py](backend/app/routers/efficiency.py)
 - [backend/app/routers/optimization.py](backend/app/routers/optimization.py)
+- [backend/app/routers/integration.py](backend/app/routers/integration.py)
 - [backend/app/services/efficiency_engine.py](backend/app/services/efficiency_engine.py)
 - [backend/app/services/coal_quality_adapter.py](backend/app/services/coal_quality_adapter.py)
 - [backend/app/services/coal_time_evidence.py](backend/app/services/coal_time_evidence.py)
+- [backend/app/services/yard_consumption_lineage.py](backend/app/services/yard_consumption_lineage.py)
 
 ## 改动时优先核查
 
@@ -29,7 +31,7 @@
 
 ```bash
 cd backend
-python -m pytest -q tests/test_boiler_efficiency.py tests/test_coal_time_evidence.py tests/test_optimizer_quality.py
+python -m pytest -q tests/test_boiler_efficiency.py tests/test_coal_time_evidence.py tests/test_yard_consumption_lineage.py tests/test_optimizer_quality.py
 ```
 
 界面改动在 `frontend/` 运行 `npm ci && npm run build`。交接时保存实际 SHA、复跑结果与未覆盖边界。演示和验证使用虚构数据。
