@@ -4,6 +4,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import Alerts from "./pages/Alerts";
 import Dashboard from "./pages/Dashboard";
 import Deviation from "./pages/Deviation";
+import DispatchCompare from "./pages/DispatchCompare";
 import Efficiency from "./pages/Efficiency";
 import Login from "./pages/Login";
 import Optimization from "./pages/Optimization";
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="/efficiency" element={<Efficiency />} />
         <Route path="/deviation" element={<Deviation />} />
         <Route path="/optimization" element={<Optimization />} />
+        <Route path="/dispatch" element={<DispatchCompare />} />
         <Route path="/reports" element={<Reports />} />
         <Route path="/alerts" element={<Alerts />} />
       </Route>
