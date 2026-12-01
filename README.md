@@ -149,3 +149,7 @@ GB 10184《电站锅炉性能试验规程》· DL/T 904《火力发电厂技术�
 ### 电价、负荷、检修与燃料成本协同情景比选（PP-080）
 
 - 新增只读接口 `POST /api/dispatch/scenarios/compare`：结合机组额定容量与设计煤耗曲线，按多时段分时电价（含低谷/负电价情景）、检修停运窗口、稳燃最小出力、爬坡速率与停机启机成本精确（`Decimal`）测算各方案售电收入、标煤耗量、燃料成本与毛利，显式列出违约约束与模拟假设，不向 AGC/DCS 下发指令。
+
+### 优化建议执行效果归因与策略反馈闭环（PP-090）
+
+- 新增 `OptimizationOutcome` 模型、`POST /api/optimization/{sugg_id}/verify-outcome`、`GET /api/optimization/{sugg_id}/outcome` 与 `GET /api/optimization/feedback-summary`：对已采纳（`ADOPTED`）建议登记实际执行动作及前后对照工况快照，自动核查负荷波动（默认 `≤ 5%`）与入炉煤低位热值漂移（默认 `≤ 3%`），存在干扰时拒绝将毛差值归因为实测收益；严格分列预测收益与实测收益，并将负效果/不达预期案例纳入复盘清单与策略校准反馈。
