@@ -16,6 +16,7 @@ import { useAuth } from "../store/auth";
 const { Header, Sider, Content } = Layout;
 
 const items = [
+  { key: "/stockout-preview", icon: <FundOutlined />, label: "出场煤试算" },
   { key: "/", icon: <DashboardOutlined />, label: "能效驾驶舱" },
   { key: "/units", icon: <ThunderboltOutlined />, label: "机组台账" },
   { key: "/snapshots", icon: <FundOutlined />, label: "运行工况" },

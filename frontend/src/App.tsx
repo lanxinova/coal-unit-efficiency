@@ -1,3 +1,4 @@
+import StockoutPreview from "./pages/StockoutPreview";
 import { Navigate, Route, Routes } from "react-router-dom";
 import AppLayout from "./components/Layout";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -24,7 +25,8 @@ export default function App() {
         }
       >
         <Route path="/" element={<Dashboard />} />
-        <Route path="/units" element={<Units />} />
+        <Route path="/stockout-preview" element={<StockoutPreview/>}/>
+          <Route path="/units" element={<Units />} />
         <Route path="/snapshots" element={<Snapshots />} />
         <Route path="/efficiency" element={<Efficiency />} />
         <Route path="/deviation" element={<Deviation />} />
